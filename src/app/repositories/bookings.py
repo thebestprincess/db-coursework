@@ -42,8 +42,15 @@ def exists(conn, booking_id):
 def detail(conn, booking_id):
     row = (
         conn.execute(
-            text("""SELECT b.*, COALESCE((SELECT sum(price) FROM booking_items WHERE booking_id=b.id),0) AS total_amount
-        FROM bookings b WHERE b.id=:id"""),
+            text("""
+                SELECT
+                    b.*,
+                    COALESCE((
+                        SELECT sum(price)
+                        FROM booking_items
+                        WHERE booking_id=b.id
+                    ), 0) AS total_amount
+                FROM bookings b WHERE b.id=:id"""),
             {"id": booking_id},
         )
         .mappings()
@@ -82,8 +89,8 @@ def listing(conn, customer_id, flight_id, status, limit, offset, direction):
         conn.execute(
             text(
                 """
-                SELECT 
-                    b.*, 
+                SELECT
+                    b.*,
                     COALESCE((SELECT sum(price) FROM booking_items WHERE booking_id=b.id), 0) AS total_amount
                 FROM bookings b
                 """
