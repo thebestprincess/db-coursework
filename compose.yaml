@@ -1,0 +1,61 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: flights
+      POSTGRES_USER: owner
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U owner -d flights']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  migrate:
+    build: .
+    environment: &owner_env
+      PGHOST: db
+      PGDATABASE: flights
+      PGUSER: owner
+      PGPASSWORD: ${DB_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+    command: sh -c 'alembic upgrade head && python scripts/setup_role.py'
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    build: .
+    environment:
+      PGHOST: db
+      PGDATABASE: flights
+      PGUSER: flight_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+    ports:
+      - '127.0.0.1:8000:8000'
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 5
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  seed:
+    profiles: [tools]
+    build: .
+    environment: *owner_env
+    command: python scripts/seed_demo.py
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  test:
+    profiles: [tools]
+    build: .
+    environment: *owner_env
+    command: python -m pytest -q
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+volumes:
+  pgdata:
