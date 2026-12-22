@@ -1,0 +1,15 @@
+.git
+.env
+.venv
+__pycache__
+.pytest_cache
+*.pdf
+
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+.ruff_cache
+.agents
+.codex
+.aws
+benchmark-results
