@@ -1,6 +1,5 @@
 from sqlalchemy import text
 
-
 def create(conn, data):
     return (
         conn.execute(
@@ -12,7 +11,6 @@ def create(conn, data):
         .mappings()
         .one()
     )
-
 
 def pay(conn, booking_id, reference):
     return (
@@ -26,7 +24,6 @@ def pay(conn, booking_id, reference):
         .one()
     )
 
-
 def cancel(conn, booking_id):
     return (
         conn.execute(
@@ -37,12 +34,10 @@ def cancel(conn, booking_id):
         .one()
     )
 
-
 def exists(conn, booking_id):
     return conn.execute(
         text("SELECT id FROM bookings WHERE id=:id"), {"id": booking_id}
     ).first()
-
 
 def detail(conn, booking_id):
     row = (
@@ -68,7 +63,6 @@ def detail(conn, booking_id):
         .all(),
     }
 
-
 def listing(conn, customer_id, flight_id, status, limit, offset, direction):
     clauses, params = [], {"limit": limit, "offset": offset}
     for field, value in {
@@ -87,8 +81,12 @@ def listing(conn, customer_id, flight_id, status, limit, offset, direction):
     rows = (
         conn.execute(
             text(
-                """SELECT b.*, COALESCE((SELECT sum(price) FROM booking_items WHERE booking_id=b.id),0) AS total_amount
-        FROM bookings b"""
+                """
+                SELECT 
+                    b.*, 
+                    COALESCE((SELECT sum(price) FROM booking_items WHERE booking_id=b.id), 0) AS total_amount
+                FROM bookings b
+                """
                 + where
                 + f" ORDER BY b.created_at {direction}, b.id {direction} LIMIT :limit OFFSET :offset"
             ),

@@ -3,7 +3,7 @@ SELECT f.id AS flight_id, f.number, a.code AS origin, z.code AS destination,
        f.departure_at, count(fs.seat_id) - count(bi.id) AS free_seats,
        min(fs.price) FILTER (WHERE bi.id IS NULL) AS min_available_price
 FROM flights f
-JOIN airports a ON a.id = f.origin_id
+JOIN airports a ON a.id = f.departure_id
 JOIN airports z ON z.id = f.destination_id
 JOIN flight_seats fs ON fs.flight_id = f.id
 LEFT JOIN booking_items bi

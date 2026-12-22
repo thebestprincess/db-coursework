@@ -13,7 +13,7 @@ from tests.transactions.test_booking import module, reserve
 @pytest.fixture
 def payment_booking():
     with psycopg.connect("") as conn:
-        payload, _, _ = module.seed(conn, "PAY-" + uuid4().hex)
+        payload, _, _ = module.seed(conn, "PAY-" + uuid4().hex[:12])
         booking_id = reserve(conn, payload)[0]
     return booking_id, payload
 

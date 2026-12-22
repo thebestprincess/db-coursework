@@ -9,13 +9,13 @@ from scripts.import_flights import COLUMNS, ImportFailure, import_flights
 
 def row_for(conn, bid):
     row = conn.execute(
-        "SELECT f.aircraft_id, f.origin_id, f.destination_id FROM flights f JOIN bookings b ON b.flight_id=f.id WHERE b.id=%s",
+        "SELECT f.aircraft_id, f.departure_id, f.destination_id FROM flights f JOIN bookings b ON b.flight_id=f.id WHERE b.id=%s",
         (bid,),
     ).fetchone()
     return dict(
         number="CSV-" + uuid4().hex[:12],
         aircraft_id=row[0],
-        origin_id=row[1],
+        departure_id=row[1],
         destination_id=row[2],
         departure_at="2030-01-01T10:00:00+03:00",
         arrival_at="2030-01-01T12:00:00+03:00",

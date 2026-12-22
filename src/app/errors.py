@@ -7,24 +7,20 @@ from starlette.exceptions import HTTPException
 
 logger = logging.getLogger(__name__)
 
-
 class DomainError(Exception):
     def __init__(self, status, code, message):
         self.status, self.code, self.message = status, code, message
-
 
 def require(row):
     if row is None:
         raise DomainError(404, "not_found", "Запись не найдена")
     return row
 
-
 def response(status, code, message, details=None):
     return JSONResponse(
         status_code=status,
         content={"error": {"code": code, "message": message, "details": details}},
     )
-
 
 def install_handlers(app):
     @app.exception_handler(DomainError)
@@ -33,7 +29,6 @@ def install_handlers(app):
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
-        # Do not echo request bodies or passenger documents in errors.
         details = [
             {"field": ".".join(map(str, e["loc"])), "message": e["msg"]}
             for e in exc.errors()
@@ -98,7 +93,6 @@ def install_handlers(app):
             return response(
                 503, "database_unavailable", "База данных временно недоступна"
             )
-        # Log only SQLSTATE, never SQL parameters or connection credentials.
         logger.error("Database request failed; SQLSTATE=%s", code)
         return response(500, "database_error", "Ошибка обработки данных")
 

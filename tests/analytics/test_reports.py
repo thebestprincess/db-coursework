@@ -16,7 +16,7 @@ def dataset():
     fixtures = []
     with psycopg.connect("") as conn:
         for index in range(3):
-            fixtures.append(module.seed(conn, "REPORT-" + uuid4().hex))
+            fixtures.append(module.seed(conn, "REPORT-" + uuid4().hex[:12]))
         first, empty, pending = [f[0] for f in fixtures]
         for data, day in [
             (first, "2090-01-10"),
@@ -28,7 +28,7 @@ def dataset():
                 (day, day, data["flight_id"]),
             )
         conn.execute(
-            "UPDATE flights SET origin_id=destination_id, destination_id=origin_id WHERE id=%s",
+            "UPDATE flights SET departure_id=destination_id, destination_id=departure_id WHERE id=%s",
             (pending["flight_id"],),
         )
         for data, price in [(first, 100), (pending, 300)]:

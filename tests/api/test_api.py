@@ -15,7 +15,7 @@ from tests.transactions.test_booking import module
 @pytest.fixture
 def example():
     with psycopg.connect("") as conn:
-        return module.seed(conn, "API-" + uuid4().hex)
+        return module.seed(conn, "API-" + uuid4().hex[:12])
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ def client():
 def test_booking_lifecycle_available_part(client, example):
     payload, _, _ = example
     assert client.get("/health").status_code == 200
-    response = client.get("/flights?origin=SVO&sort=departure_at&direction=desc")
+    response = client.get("/flights?departure=SVO&sort=departure_at&direction=desc")
     assert response.status_code == 200, response.text
     assert response.json()["total"] >= 1
     url = f"/flights/{payload['flight_id']}/seats"
@@ -122,7 +122,7 @@ def test_aircraft_seats_flights_crud(client, example):
         == 200
     )
     start = datetime.now(timezone.utc) + timedelta(days=5)
-    flight_data = {k: original[k] for k in ["origin_id", "destination_id"]}
+    flight_data = {k: original[k] for k in ["departure_id", "destination_id"]}
     flight_data.update(
         number=uuid4().hex[:15],
         aircraft_id=plane_id,
@@ -182,7 +182,7 @@ def test_airports_crud(client):
         "/flights?limit=0",
         "/customers?offset=-1",
         "/flights?sort=id;DROP%20TABLE%20flights",
-        "/flights?origin=bad",
+        "/flights?departure=bad",
         "/bookings/-1",
         "/reports/occupancy?date_from=2026-12-02&date_to=2026-12-01",
     ],
@@ -265,7 +265,7 @@ def test_flight_requires_timezone_and_valid_route(client):
     payload = {
         "number": "AB100",
         "aircraft_id": 1,
-        "origin_id": 1,
+        "departure_id": 1,
         "destination_id": 2,
         "departure_at": "2030-01-01T10:00:00",
         "arrival_at": "2030-01-01T12:00:00",

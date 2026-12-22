@@ -110,7 +110,7 @@ def generate(conn, *, rows, seed, base_date):
             # Business functions require a future flight. Build the valid process,
             # then restore fixed historical dates as an administrative seed step.
             flight = scalar(
-                "INSERT INTO flights(number,aircraft_id,origin_id,destination_id,departure_at,arrival_at) VALUES (%s,%s,%s,%s,now()+interval '365 days',now()+interval '365 days 4 hours') RETURNING id",
+                "INSERT INTO flights(number,aircraft_id,departure_id,destination_id,departure_at,arrival_at) VALUES (%s,%s,%s,%s,now()+interval '365 days',now()+interval '365 days 4 hours') RETURNING id",
                 (f"ED{index + 1:06}", plane, origin, destination),
             )
             prices = [rng.randrange(30, 151) * 100 for _ in seats]
@@ -160,7 +160,7 @@ def generate(conn, *, rows, seed, base_date):
             )
         # Also demonstrate a flight with no inventory at the interval boundary.
         conn.execute(
-            "INSERT INTO flights(number,aircraft_id,origin_id,destination_id,departure_at,arrival_at) VALUES (%s,%s,%s,%s,%s,%s)",
+            "INSERT INTO flights(number,aircraft_id,departure_id,destination_id,departure_at,arrival_at) VALUES (%s,%s,%s,%s,%s,%s)",
             (
                 "ED-EMPTY",
                 aircraft[0][0],

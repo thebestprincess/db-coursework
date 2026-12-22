@@ -9,20 +9,17 @@ from app.errors import require
 
 router = APIRouter(prefix="/flights/{flight_id}/seats", tags=["flight seats"])
 
-
 class Inventory(BaseModel):
     seat_id: int
     number: str
     price: Decimal
     available: bool
 
-
 class Assignment(BaseModel):
     flight_id: int
     seat_id: int
     aircraft_id: int
     price: Decimal
-
 
 @router.get("", response_model=Page[Inventory])
 def listing(
@@ -41,9 +38,7 @@ def listing(
 def create(flight_id: PositiveId, payload: FlightSeat, engine=Depends(get_engine)):
     with engine.begin() as conn:
         return dict(
-            require(
-                flight_seats.insert(conn, flight_id, payload.seat_id, payload.price)
-            )
+            require(flight_seats.insert(conn, flight_id, payload.seat_id, payload.price))
         )
 
 

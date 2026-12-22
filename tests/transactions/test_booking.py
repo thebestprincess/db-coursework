@@ -17,7 +17,7 @@ def reserve(conn, p):
 @pytest.fixture
 def example():
     with psycopg.connect("") as conn:
-        return module.seed(conn, "TEST-" + uuid4().hex)
+        return module.seed(conn, "TEST-" + uuid4().hex[:12])
 
 
 def test_rollback(example):

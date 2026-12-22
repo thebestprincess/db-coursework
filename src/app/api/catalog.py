@@ -9,7 +9,6 @@ from app.errors import require
 
 router = APIRouter()
 
-
 def register(table, resource):
     model = resource.model
     output = create_model(
@@ -58,7 +57,7 @@ def register(table, resource):
             )
 
     def flight_listing(
-        origin: Annotated[str | None, Query(pattern=r"^[A-Z]{3}$")] = None,
+        departure: Annotated[str | None, Query(pattern=r"^[A-Z]{3}$")] = None,
         destination: Annotated[str | None, Query(pattern=r"^[A-Z]{3}$")] = None,
         departure_date: date | None = None,
         q: Annotated[str | None, Query(max_length=200)] = None,
@@ -78,7 +77,7 @@ def register(table, resource):
                 limit=limit,
                 offset=offset,
                 filters={
-                    "origin": origin,
+                    "departure": departure,
                     "destination": destination,
                     "departure_date": departure_date,
                 },

@@ -6,7 +6,7 @@ SELECT b.id AS booking_id, f.id AS flight_id, f.number,
 FROM booking_items bi
 JOIN bookings b ON b.id = bi.booking_id
 JOIN flights f ON f.id = b.flight_id
-JOIN airports a ON a.id = f.origin_id
+JOIN airports a ON a.id = f.departure_id
 JOIN airports z ON z.id = f.destination_id
 JOIN seats s ON s.id = bi.seat_id
 LEFT JOIN tickets t ON t.booking_item_id = bi.id

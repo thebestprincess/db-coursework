@@ -38,19 +38,19 @@ LEFT JOIN public.refunds r ON r.payment_id = p.id;
 CREATE MATERIALIZED VIEW public.mv_daily_sales AS
 WITH events AS (
     SELECT (p.paid_at AT TIME ZONE 'UTC')::date AS event_date,
-           f.origin_id, f.destination_id, p.amount AS paid_amount, 0::numeric AS refunded_amount
+           f.departure_id, f.destination_id, p.amount AS paid_amount, 0::numeric AS refunded_amount
     FROM public.payments p JOIN public.bookings b ON b.id = p.booking_id
     JOIN public.flights f ON f.id = b.flight_id
     UNION ALL
     SELECT (r.created_at AT TIME ZONE 'UTC')::date,
-           f.origin_id, f.destination_id, 0::numeric, r.amount
+           f.departure_id, f.destination_id, 0::numeric, r.amount
     FROM public.refunds r JOIN public.payments p ON p.id = r.payment_id
     JOIN public.bookings b ON b.id = p.booking_id JOIN public.flights f ON f.id = b.flight_id
 )
-SELECT event_date, origin_id, destination_id, sum(paid_amount) AS paid_amount,
+SELECT event_date, departure_id, destination_id, sum(paid_amount) AS paid_amount,
        sum(refunded_amount) AS refunded_amount,
        sum(paid_amount - refunded_amount) AS net_amount
-FROM events GROUP BY event_date, origin_id, destination_id;
+FROM events GROUP BY event_date, departure_id, destination_id;
 """)
 
 

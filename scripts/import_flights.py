@@ -13,7 +13,7 @@ from app.schemas.entities import Flight
 COLUMNS = (
     "number",
     "aircraft_id",
-    "origin_id",
+    "departure_id",
     "destination_id",
     "departure_at",
     "arrival_at",
@@ -80,7 +80,7 @@ def import_flights(conn, path):
         for line, item in rows:
             try:
                 conn.execute(
-                    "INSERT INTO flights(number,aircraft_id,origin_id,destination_id,departure_at,arrival_at) VALUES (%s,%s,%s,%s,%s,%s)",
+                    "INSERT INTO flights(number,aircraft_id,departure_id,destination_id,departure_at,arrival_at) VALUES (%s,%s,%s,%s,%s,%s)",
                     tuple(getattr(item, c) for c in COLUMNS),
                 )
             except psycopg.Error as exc:

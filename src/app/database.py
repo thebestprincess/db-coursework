@@ -1,7 +1,5 @@
 import os
-
 from fastapi import Request
-
 from sqlalchemy import URL, create_engine
 
 
@@ -13,7 +11,7 @@ def make_engine():
             password=os.environ["PGPASSWORD"],
             host=os.environ.get("PGHOST", "localhost"),
             port=int(os.environ.get("PGPORT", "5432")),
-            database=os.environ.get("PGDATABASE", "flights"),
+            database=os.environ.get("PGDATABASE", "database"),
         ),
         pool_pre_ping=True,
         pool_timeout=5,

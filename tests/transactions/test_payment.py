@@ -101,7 +101,7 @@ def test_reference_cannot_pay_another_booking(payment_booking):
     first, _ = payment_booking
     reference = uuid4().hex
     with psycopg.connect("") as conn:
-        payload, _, _ = module.seed(conn, "REF-" + uuid4().hex)
+        payload, _, _ = module.seed(conn, "REF-" + uuid4().hex[:12])
         second = reserve(conn, payload)[0]
         pay(conn, first, reference)
     with pytest.raises(psycopg.errors.UniqueViolation):
