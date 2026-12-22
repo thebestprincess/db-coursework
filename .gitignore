@@ -5,21 +5,15 @@
 .venv/
 .vscode/
 venv/
-.agents/
-.codex/
-.aws/
 
 # Python and test caches
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.ruff_cache/
 .coverage
 htmlcov/
-*.egg-info/
 build/
 dist/
 
-# Local assignment and generated benchmark output
 *.pdf
 benchmark-results/
