@@ -16,13 +16,10 @@ def test_ticket_error_rolls_back_payment(payment_booking):
     bid, _ = payment_booking
     constraint = "test_payment_failure_" + uuid4().hex
     with psycopg.connect("") as conn:
-        item_id = conn.execute(
-            "SELECT id FROM booking_items WHERE booking_id=%s", (bid,)
-        ).fetchone()[0]
         conn.execute(
             sql.SQL(
-                "ALTER TABLE tickets ADD CONSTRAINT {} CHECK (booking_item_id <> {})"
-            ).format(sql.Identifier(constraint), sql.Literal(item_id))
+                "ALTER TABLE tickets ADD CONSTRAINT {} CHECK (booking_id <> {})"
+            ).format(sql.Identifier(constraint), sql.Literal(bid))
         )
     try:
         with pytest.raises(psycopg.errors.CheckViolation):
@@ -37,7 +34,7 @@ def test_ticket_error_rolls_back_payment(payment_booking):
             )
             assert (
                 conn.execute(
-                    "SELECT count(*) FROM tickets WHERE booking_item_id=%s", (item_id,)
+                    "SELECT count(*) FROM tickets WHERE booking_id=%s", (bid,)
                 ).fetchone()[0]
                 == 0
             )
@@ -90,7 +87,7 @@ def test_concurrent_payment(payment_booking, same_reference):
         )
         assert (
             conn.execute(
-                "SELECT count(*) FROM tickets t JOIN booking_items bi ON bi.id=t.booking_item_id WHERE bi.booking_id=%s",
+                "SELECT count(*) FROM tickets WHERE booking_id=%s",
                 (bid,),
             ).fetchone()[0]
             == 1

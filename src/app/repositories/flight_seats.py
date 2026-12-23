@@ -3,14 +3,18 @@ from sqlalchemy import text
 def listing(conn, flight_id, available, limit, offset):
     params = dict(id=flight_id, available=available, limit=limit, offset=offset)
     base = """
-        SELECT fs.seat_id, s.number, fs.price,
-        NOT EXISTS (
-            SELECT 1 
-            FROM booking_items bi 
-            WHERE bi.flight_id=fs.flight_id AND bi.seat_id=fs.seat_id AND bi.active
-        ) AS available
-        FROM flight_seats fs 
-        JOIN seats s ON s.id=fs.seat_id 
+        SELECT
+            fs.seat_id,
+            s.number,
+            fs.price,
+            NOT EXISTS (
+                SELECT 1
+                FROM bookings b
+                WHERE b.flight_id=fs.flight_id AND b.seat_id=fs.seat_id
+                    AND b.status IN ('pending', 'paid')
+            ) AS available
+        FROM flight_seats fs
+        JOIN seats s ON s.id=fs.seat_id
         WHERE fs.flight_id=:id
         """
     filtered = (
@@ -40,11 +44,18 @@ def insert(conn, flight_id, seat_id, price):
         conn.execute(
             text(
                 """
-                INSERT INTO flight_seats(flight_id, seat_id, aircraft_id, price)
-                SELECT id, :seat_id, aircraft_id, :price 
-                FROM flights 
-                WHERE id=:id 
-                RETURNING *
+                INSERT INTO flight_seats(flight_id, seat_id, price)
+                SELECT
+                    id,
+                    :seat_id,
+                    :price
+                FROM flights
+                WHERE id=:id
+                RETURNING
+                    flight_id,
+                    seat_id,
+                    price,
+                    (SELECT s.aircraft_id FROM seats s WHERE s.id=flight_seats.seat_id) AS aircraft_id
                 """
             ),
             dict(id=flight_id, seat_id=seat_id, price=price),
@@ -59,10 +70,14 @@ def update(conn, flight_id, seat_id, price):
         conn.execute(
             text(
                 """
-                UPDATE flight_seats 
-                SET price=:price 
-                WHERE flight_id=:id AND seat_id=:seat_id 
-                RETURNING *
+                UPDATE flight_seats
+                SET price=:price
+                WHERE flight_id=:id AND seat_id=:seat_id
+                RETURNING
+                    flight_id,
+                    seat_id,
+                    price,
+                    (SELECT s.aircraft_id FROM seats s WHERE s.id=flight_seats.seat_id) AS aircraft_id
                 """
             ),
             dict(id=flight_id, seat_id=seat_id, price=price),
@@ -76,8 +91,8 @@ def delete(conn, flight_id, seat_id):
     return conn.execute(
         text(
             """
-            DELETE FROM flight_seats 
-            WHERE flight_id=:id AND seat_id=:seat_id 
+            DELETE FROM flight_seats
+            WHERE flight_id=:id AND seat_id=:seat_id
             RETURNING seat_id
             """
         ),

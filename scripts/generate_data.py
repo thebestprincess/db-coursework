@@ -1,5 +1,3 @@
-"""Generate test data in a separate empty database"""
-
 import argparse
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -18,12 +16,11 @@ TABLES = (
     "customers",
     "passengers",
     "bookings",
-    "booking_items",
     "payments",
     "tickets",
     "refunds",
 )
-OPERATIONAL = ("flights", "flight_seats", "bookings", "booking_items", "payments", "tickets", "refunds")
+OPERATIONAL = ("flights", "flight_seats", "bookings", "payments", "tickets", "refunds")
 SEAT_ROWS = 30
 SEAT_LETTERS = "ABCDEF"
 DAYS_BEFORE_BASE = 30
@@ -81,8 +78,8 @@ def create_future_flight(conn, number, aircraft_id, departure_id, destination_id
     prices = [rng.randrange(30, 151) * 100 for _ in seat_ids]
     with conn.cursor() as cursor:
         cursor.executemany(
-            "INSERT INTO flight_seats (flight_id, seat_id, aircraft_id, price) VALUES (%s, %s, %s, %s)",
-            [(flight_id, seat_id, aircraft_id, price) for seat_id, price in zip(seat_ids, prices)],
+            "INSERT INTO flight_seats (flight_id, seat_id, price) VALUES (%s, %s, %s)",
+            [(flight_id, seat_id, price) for seat_id, price in zip(seat_ids, prices)],
         )
     return flight_id
 
@@ -101,12 +98,7 @@ def create_booking(conn, flight_id, seat_id, person, created_at, state, payment_
             (booking_id, payment_reference),
         ).fetchone()[0]
         conn.execute("UPDATE payments SET paid_at = %s WHERE id = %s", (paid_at, payment_id))
-        update_tickets = """
-            UPDATE tickets
-            SET issued_at = %s
-            WHERE booking_item_id IN (SELECT id FROM booking_items WHERE booking_id = %s)
-        """
-        conn.execute(update_tickets, (paid_at, booking_id))
+        conn.execute("UPDATE tickets SET issued_at = %s WHERE booking_id = %s", (paid_at, booking_id))
     if state in ("cancelled", "refunded"):
         refund_id = conn.execute("SELECT refund_id FROM cancel_booking(%s)", (booking_id,)).fetchone()[0]
         if refund_id is not None:
@@ -164,7 +156,7 @@ def generate(conn, *, rows, seed, base_date):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Generate test data in a separate empty database")
     parser.add_argument("--scale", choices=["demo", "performance"], default="demo")
     parser.add_argument("--rows", type=int, help="Минимальное число строк в рабочих таблицах")
     parser.add_argument("--seed", type=int, default=42)

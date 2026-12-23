@@ -1,5 +1,3 @@
-"""Benchmark queries and index costs on a separate test database only"""
-
 import argparse
 from datetime import date
 import hashlib
@@ -11,7 +9,7 @@ from sqlalchemy import text
 from app.database import make_engine
 
 ROOT = Path(__file__).resolve().parents[1]
-TABLES = ("flights", "flight_seats", "bookings", "booking_items", "payments", "tickets", "refunds")
+TABLES = ("flights", "flight_seats", "bookings", "payments", "tickets", "refunds")
 SETTINGS = ("shared_buffers", "work_mem", "effective_cache_size", "random_page_cost", "max_parallel_workers_per_gather", "jit")
 
 
@@ -48,13 +46,13 @@ def measure_query(conn, query, params, repeats, write=False):
 
 def get_query_parameters(conn, date_from, date_to):
     query = """
-        SELECT bi.passenger_id
-        FROM booking_items bi
-        JOIN flights f ON f.id = bi.flight_id
+        SELECT b.passenger_id
+        FROM bookings b
+        JOIN flights f ON f.id = b.flight_id
         WHERE f.departure_at >= (CAST(:date_from AS date)::timestamp AT TIME ZONE 'UTC')
           AND f.departure_at < ((CAST(:date_to AS date) + 1)::timestamp AT TIME ZONE 'UTC')
-        GROUP BY bi.passenger_id
-        ORDER BY count(*) DESC, bi.passenger_id
+        GROUP BY b.passenger_id
+        ORDER BY count(*) DESC, b.passenger_id
         LIMIT 1
     """
     params = {"date_from": date_from, "date_to": date_to}
@@ -62,7 +60,9 @@ def get_query_parameters(conn, date_from, date_to):
     if passenger_id is None:
         raise ValueError("За выбранный период нет рейсов с бронированиями")
 
-    booking_id = conn.scalar(text("SELECT min(id) FROM bookings"))
+    booking_id, flight_id = conn.execute(
+        text("SELECT id, flight_id FROM bookings ORDER BY id LIMIT 1")
+    ).one()
     passenger_ids = conn.execute(text("SELECT id FROM passengers ORDER BY id LIMIT 2")).scalars().all()
     if len(passenger_ids) < 2:
         raise ValueError("Для замера обновлений нужны два пассажира")
@@ -71,6 +71,7 @@ def get_query_parameters(conn, date_from, date_to):
         "date_to": date_to,
         "passenger_id": passenger_id,
         "booking_id": booking_id,
+        "flight_id": flight_id,
         "passenger_a": passenger_ids[0],
         "passenger_b": passenger_ids[1],
     }
@@ -88,21 +89,35 @@ def measure_reads(conn, queries, params, repeats):
 
 def measure_writes(conn, params, repeats):
     queries = {
-        "insert_200_inactive_items": """
-            INSERT INTO booking_items (booking_id, flight_id, seat_id, passenger_id, price, active)
-            SELECT booking_id, flight_id, seat_id, passenger_id, price, false
-            FROM booking_items
-            WHERE NOT active
-            ORDER BY id
+        "insert_200_bookings": """
+            INSERT INTO bookings (customer_id, flight_id, seat_id, passenger_id, price)
+            SELECT DISTINCT ON (b.flight_id)
+                b.customer_id,
+                b.flight_id,
+                b.seat_id,
+                b.passenger_id,
+                b.price
+            FROM bookings b
+            WHERE b.status = 'cancelled'
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM bookings active
+                    WHERE active.flight_id = b.flight_id
+                        AND active.status IN ('pending', 'paid')
+                        AND (active.seat_id = b.seat_id OR active.passenger_id = b.passenger_id)
+                )
+            ORDER BY b.flight_id, b.id
             LIMIT 200
         """,
-        "update_200_inactive_items": """
-            UPDATE booking_items
+        "update_200_cancelled_bookings": """
+            UPDATE bookings
             SET passenger_id = CASE
                 WHEN passenger_id = :passenger_a THEN :passenger_b
                 ELSE :passenger_a
             END
-            WHERE id IN (SELECT id FROM booking_items WHERE NOT active ORDER BY id LIMIT 200)
+            WHERE id IN (
+                SELECT id FROM bookings WHERE status = 'cancelled' ORDER BY id LIMIT 200
+            )
         """,
     }
     return {name: measure_query(conn, query, params, repeats, write=True) for name, query in queries.items()}
@@ -110,19 +125,41 @@ def measure_writes(conn, params, repeats):
 
 def compare_indexes(conn, params, repeats):
     booking_detail = """
-        SELECT b.*, coalesce((SELECT sum(price) FROM booking_items WHERE booking_id = b.id), 0) AS total_amount
+        SELECT
+            b.id,
+            b.customer_id,
+            b.flight_id,
+            b.passenger_id,
+            b.seat_id,
+            b.status,
+            b.created_at,
+            b.price AS total_amount
         FROM bookings b
         WHERE b.id = :booking_id
+    """
+    bookings_by_flight = """
+        SELECT
+            id,
+            customer_id,
+            flight_id,
+            status,
+            created_at,
+            price AS total_amount
+        FROM bookings
+        WHERE flight_id = :flight_id
+        ORDER BY created_at DESC, id DESC
+        LIMIT 20
     """
     queries = {
         "availability_baseline": read_query("scripts/baseline_availability.sql"),
         "availability": read_query("database/sql/reports/availability.sql"),
         "passenger_history": read_query("database/sql/reports/passenger-history.sql"),
         "booking_detail": booking_detail,
+        "bookings_by_flight": bookings_by_flight,
     }
     index_queries = {
-        "idx_booking_items_booking": "CREATE INDEX idx_booking_items_booking ON booking_items (booking_id)",
-        "idx_booking_items_passenger": "CREATE INDEX idx_booking_items_passenger ON booking_items (passenger_id, booking_id)",
+        "idx_bookings_flight_created": "CREATE INDEX idx_bookings_flight_created ON bookings (flight_id, created_at, id)",
+        "idx_bookings_passenger": "CREATE INDEX idx_bookings_passenger ON bookings (passenger_id, flight_id)",
     }
 
     conn.execute(text("SET LOCAL statement_timeout = '120s'"))
@@ -213,7 +250,7 @@ def run_benchmark(date_from, date_to, repeats, output):
                 conn.execute(text(f"ANALYZE {table}"))
             conn.commit()
             with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as maintenance:
-                maintenance.execute(text("VACUUM (ANALYZE) booking_items"))
+                maintenance.execute(text("VACUUM (ANALYZE) bookings"))
             try:
                 result = compare_indexes(conn, params, repeats)
                 for table, count in environment["counts"].items():
@@ -231,7 +268,7 @@ def run_benchmark(date_from, date_to, repeats, output):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Benchmark queries and index costs on a separate test database only")
     parser.add_argument("--date-from", type=date.fromisoformat, required=True)
     parser.add_argument("--date-to", type=date.fromisoformat, required=True)
     parser.add_argument("--repeats", type=int, default=7)

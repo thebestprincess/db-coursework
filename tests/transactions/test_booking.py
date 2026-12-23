@@ -39,27 +39,32 @@ def test_rollback(example):
         assert reserve(conn, payload)[1] == "pending"
 
 
-def test_last_seat_concurrent(example):
-    payload, passengers, _ = example
+@pytest.mark.parametrize("conflict", ["seat", "passenger"])
+def test_concurrent_booking_conflicts(example, conflict):
+    payload, passengers, seats = example
     barrier = Barrier(2)
+    if conflict == "seat":
+        attempts = [{**payload, "passenger_id": passenger} for passenger in passengers]
+    else:
+        attempts = [{**payload, "seat_id": seat} for seat in seats]
 
-    def attempt(passenger):
+    def attempt(booking):
         try:
             with psycopg.connect("") as conn:
                 conn.execute("SET statement_timeout = '10s'")
                 barrier.wait(timeout=10)
-                reserve(conn, {**payload, "passenger_id": passenger})
+                reserve(conn, booking)
             return "created"
         except psycopg.errors.UniqueViolation:
             return "conflict"
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(attempt, passengers))
+        results = list(pool.map(attempt, attempts))
     assert sorted(results) == ["conflict", "created"]
     with psycopg.connect("") as conn:
         assert (
             conn.execute(
-                "SELECT count(*) FROM booking_items WHERE flight_id=%s AND active",
+                "SELECT count(*) FROM bookings WHERE flight_id=%s AND status IN ('pending', 'paid')",
                 (payload["flight_id"],),
             ).fetchone()[0]
             == 1

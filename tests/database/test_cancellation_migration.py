@@ -29,23 +29,23 @@ def test_cancellation_migration_preserves_paid_booking():
         with psycopg.connect("", dbname=database) as conn:
             payload, _, _ = module.seed(conn, "MIGRATION-CANCEL")
             bid = reserve(conn, payload)[0]
-            payment_id, tickets = pay(conn, bid, "migration-payment")
+            payment_id, ticket_id = pay(conn, bid, "migration-payment")
             old_ticket = conn.execute(
-                "SELECT id, booking_item_id, issued_at FROM tickets WHERE id=%s",
-                (tickets[0],),
+                "SELECT id, booking_id, issued_at FROM tickets WHERE id=%s",
+                (ticket_id,),
             ).fetchone()
         migrate("0003")
         with psycopg.connect("", dbname=database) as conn:
             assert (
                 conn.execute(
-                    "SELECT id, booking_item_id, issued_at FROM tickets WHERE id=%s",
-                    (tickets[0],),
+                    "SELECT id, booking_id, issued_at FROM tickets WHERE id=%s",
+                    (ticket_id,),
                 ).fetchone()
                 == old_ticket
             )
             assert (
                 conn.execute(
-                    "SELECT status FROM tickets WHERE id=%s", (tickets[0],)
+                    "SELECT status FROM tickets WHERE id=%s", (ticket_id,)
                 ).fetchone()[0]
                 == "valid"
             )

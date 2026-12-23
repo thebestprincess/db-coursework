@@ -18,7 +18,7 @@ with psycopg.connect("") as conn:
     conn.execute(
         "GRANT SELECT, INSERT, UPDATE, DELETE ON airports, airlines, aircraft, seats, flights, flight_seats, customers, passengers TO flight_app"
     )
-    conn.execute("GRANT SELECT ON bookings, booking_items TO flight_app")
+    conn.execute("GRANT SELECT ON bookings TO flight_app")
 
     for relation in (
         "payments",

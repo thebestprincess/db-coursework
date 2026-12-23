@@ -80,11 +80,11 @@ def seed(conn, prefix="DEMO"):
 
         conn.execute(
             """
-            INSERT INTO flight_seats 
-            VALUES (%s, %s, %s, 5000) 
+            INSERT INTO flight_seats (flight_id, seat_id, price)
+            VALUES (%s, %s, 5000)
             ON CONFLICT DO NOTHING
             """, 
-            (flight, seat, plane)
+            (flight, seat)
         )
 
         seat_ids.append(seat)

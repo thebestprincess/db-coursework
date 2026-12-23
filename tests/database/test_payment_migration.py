@@ -31,13 +31,13 @@ def test_payment_migration_preserves_booking():
             payload, _, _ = module.seed(conn, "MIGRATION")
             bid = reserve(conn, payload)[0]
             before = conn.execute(
-                "SELECT * FROM booking_items WHERE booking_id=%s", (bid,)
+                "SELECT passenger_id, seat_id, price FROM bookings WHERE id=%s", (bid,)
             ).fetchall()
         migrate("head")
         with psycopg.connect("", dbname=database) as conn:
             assert (
                 conn.execute(
-                    "SELECT * FROM booking_items WHERE booking_id=%s", (bid,)
+                    "SELECT passenger_id, seat_id, price FROM bookings WHERE id=%s", (bid,)
                 ).fetchall()
                 == before
             )

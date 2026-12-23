@@ -1,5 +1,3 @@
-"""Validate and import flights from CSV in one transaction"""
-
 import argparse
 import csv
 import json
@@ -75,7 +73,7 @@ def import_flights(conn, path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Validate and import flights from CSV in one transaction")
     parser.add_argument("file", type=Path)
     args = parser.parse_args()
     try:

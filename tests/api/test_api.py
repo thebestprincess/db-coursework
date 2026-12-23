@@ -50,7 +50,9 @@ def test_booking_lifecycle_available_part(client, example):
     assert client.post("/bookings", json=payload).status_code == 409
     detail = client.get(f"/bookings/{booking['booking_id']}")
     assert detail.status_code == 200
-    assert detail.json()["items"][0]["passenger_id"] == payload["passenger_id"]
+    assert detail.json()["passenger_id"] == payload["passenger_id"]
+    assert detail.json()["seat_id"] == payload["seat_id"]
+    assert "items" not in detail.json()
     assert (
         client.get("/bookings", params={"customer_id": payload["customer_id"]}).json()[
             "total"
@@ -134,12 +136,19 @@ def test_aircraft_seats_flights_crud(client, example):
     fid = created.json()["id"]
     assert client.put(f"/flights/{fid}", json=flight_data).status_code == 200
     seats_url = f"/flights/{fid}/seats"
-    assert (
-        client.post(
-            seats_url, json={"seat_id": seat["id"], "price": "100.50"}
-        ).status_code
-        == 201
-    )
+    assert client.post(
+        seats_url, json={"seat_id": payload["seat_id"], "price": "100.50"}
+    ).status_code == 409
+    assignment = client.post(seats_url, json={"seat_id": seat["id"], "price": "100.50"})
+    assert assignment.status_code == 201
+    assert assignment.json()["aircraft_id"] == plane_id
+    other_plane = plane["id"]
+    assert client.put(
+        f"/flights/{fid}", json={**flight_data, "aircraft_id": other_plane}
+    ).status_code == 409
+    assert client.put(
+        f"/seats/{seat['id']}", json={"aircraft_id": other_plane, "number": "7B"}
+    ).status_code == 409
     assert (
         client.put(seats_url + f"/{seat['id']}", json={"price": "200.50"}).json()[
             "price"

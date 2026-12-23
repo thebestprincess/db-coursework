@@ -10,19 +10,17 @@ depends_on = None
 
 def upgrade():
     op.execute("""
+CREATE TYPE public.audit_entity AS ENUM ('bookings', 'tickets');
+CREATE TYPE public.audit_operation AS ENUM ('INSERT', 'UPDATE', 'DELETE');
+
 CREATE TABLE public.audit_log (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    entity text NOT NULL,
+    entity public.audit_entity NOT NULL,
     entity_id bigint NOT NULL,
-    operation text NOT NULL,
+    operation public.audit_operation NOT NULL,
     changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     old_data jsonb,
-    new_data jsonb,
-
-    CONSTRAINT chk_audit_log_entity
-        CHECK (entity IN ('bookings', 'tickets')),
-    CONSTRAINT chk_audit_log_operation
-        CHECK (operation IN ('INSERT', 'UPDATE', 'DELETE'))
+    new_data jsonb
 );
 
 CREATE FUNCTION public.check_booking_status() RETURNS trigger
@@ -55,13 +53,8 @@ BEGIN
     IF NEW.status = 'cancelled' AND (
         EXISTS (
             SELECT 1
-            FROM public.booking_items bi
-            WHERE bi.booking_id = NEW.id AND bi.active)
-        OR EXISTS (
-            SELECT 1
             FROM public.tickets t
-            JOIN public.booking_items bi ON bi.id = t.booking_item_id
-            WHERE bi.booking_id = NEW.id AND t.status = 'valid'
+            WHERE t.booking_id = NEW.id AND t.status = 'valid'
         )
         OR EXISTS (
             SELECT 1
@@ -75,7 +68,7 @@ BEGIN
                 )
         )
     ) THEN
-        RAISE EXCEPTION 'Release seats, void tickets and refund before cancellation' USING ERRCODE = '23514';
+        RAISE EXCEPTION 'Void tickets and refund before cancellation' USING ERRCODE = '23514';
     END IF;
 
     RETURN NEW;
@@ -87,12 +80,10 @@ FOR EACH ROW EXECUTE FUNCTION public.check_booking_status();
 CREATE FUNCTION public.check_ticket_issue() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 DECLARE
-    v_status text;
-    v_active boolean;
-    v_booking_id bigint;
+    v_status public.booking_status;
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        IF NEW.booking_item_id <> OLD.booking_item_id
+        IF NEW.booking_id <> OLD.booking_id
            OR (OLD.status = 'void' AND NEW.status <> 'void') THEN
             RAISE EXCEPTION 'Cannot reassign or reactivate ticket' USING ERRCODE = '23514';
         END IF;
@@ -100,26 +91,18 @@ BEGIN
     END IF;
 
     -- Payment inserts tickets BEFORE changing booking.status to paid.
-    SELECT
-        b.id,
-        b.status,
-        bi.active
-    INTO
-        v_booking_id,
-        v_status,
-        v_active
-    FROM public.booking_items bi
-    JOIN public.bookings b ON b.id = bi.booking_id
-    WHERE bi.id = NEW.booking_item_id
-    FOR UPDATE OF b;
+    SELECT b.status INTO v_status
+    FROM public.bookings b
+    WHERE b.id = NEW.booking_id
+    FOR UPDATE;
 
-    IF NOT FOUND OR NOT v_active OR v_status = 'cancelled' OR NEW.status <> 'valid'
+    IF NOT FOUND OR v_status = 'cancelled' OR NEW.status <> 'valid'
         OR NOT EXISTS (
             SELECT 1
             FROM public.payments p
-            WHERE p.booking_id = v_booking_id
+            WHERE p.booking_id = NEW.booking_id
         ) THEN
-            RAISE EXCEPTION 'Ticket requires payment and an active booking item' USING ERRCODE = '23514';
+        RAISE EXCEPTION 'Ticket requires payment and an active booking' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
@@ -135,9 +118,9 @@ BEGIN
     END IF;
     INSERT INTO public.audit_log(entity, entity_id, operation, old_data, new_data)
     VALUES (
-        TG_TABLE_NAME,
+        TG_TABLE_NAME::text::public.audit_entity,
         CASE WHEN TG_OP = 'DELETE' THEN OLD.id ELSE NEW.id END,
-        TG_OP,
+        TG_OP::public.audit_operation,
         CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE to_jsonb(OLD) END,
         CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE to_jsonb(NEW) END
     );
@@ -169,4 +152,6 @@ DROP FUNCTION public.audit_entity_change();
 DROP FUNCTION public.check_ticket_issue();
 DROP FUNCTION public.check_booking_status();
 DROP TABLE public.audit_log;
+DROP TYPE public.audit_operation;
+DROP TYPE public.audit_entity;
 """)

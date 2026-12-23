@@ -16,7 +16,7 @@ def test_cancel_rolls_back_all_changes(payment_booking):
     bid, _ = payment_booking
     constraint = "test_cancel_failure_" + uuid4().hex
     with psycopg.connect("") as conn:
-        payment_id, tickets = pay(conn, bid, uuid4().hex)
+        payment_id, ticket_id = pay(conn, bid, uuid4().hex)
         conn.execute(
             sql.SQL(
                 "ALTER TABLE bookings ADD CONSTRAINT {} CHECK (id <> {} OR status <> 'cancelled')"
@@ -35,16 +35,9 @@ def test_cancel_rolls_back_all_changes(payment_booking):
             )
             assert (
                 conn.execute(
-                    "SELECT status FROM tickets WHERE id=%s", (tickets[0],)
+                    "SELECT status FROM tickets WHERE id=%s", (ticket_id,)
                 ).fetchone()[0]
                 == "valid"
-            )
-            assert (
-                conn.execute(
-                    "SELECT bool_and(active) FROM booking_items WHERE booking_id=%s",
-                    (bid,),
-                ).fetchone()[0]
-                is True
             )
             assert (
                 conn.execute(
@@ -108,13 +101,7 @@ def test_concurrent_cancellation(payment_booking, race):
         )
         assert (
             conn.execute(
-                "SELECT bool_or(active) FROM booking_items WHERE booking_id=%s", (bid,)
-            ).fetchone()[0]
-            is False
-        )
-        assert (
-            conn.execute(
-                "SELECT count(*) FROM tickets t JOIN booking_items bi ON bi.id=t.booking_item_id WHERE bi.booking_id=%s AND t.status <> 'void'",
+                "SELECT count(*) FROM tickets WHERE booking_id=%s AND status <> 'void'",
                 (bid,),
             ).fetchone()[0]
             == 0

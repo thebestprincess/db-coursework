@@ -95,11 +95,7 @@ def dataset():
                 "DELETE FROM payments WHERE booking_id=ANY(%s)", (booking_ids,)
             )
             conn.execute(
-                "DELETE FROM tickets WHERE booking_item_id IN (SELECT id FROM booking_items WHERE booking_id=ANY(%s))",
-                (booking_ids,),
-            )
-            conn.execute(
-                "DELETE FROM booking_items WHERE booking_id=ANY(%s)", (booking_ids,)
+                "DELETE FROM tickets WHERE booking_id=ANY(%s)", (booking_ids,)
             )
             conn.execute("DELETE FROM bookings WHERE id=ANY(%s)", (booking_ids,))
             conn.execute(

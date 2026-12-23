@@ -18,7 +18,7 @@ def test_payment_and_retry(payment_client, payment_booking):
     body = {"payment_reference": uuid4().hex}
     first = payment_client.post(url, json=body)
     assert first.status_code == 200, first.text
-    assert len(first.json()["ticket_ids"]) == 1
+    assert set(first.json()) == {"payment_id", "ticket_id"}
     assert payment_client.post(url, json=body).json() == first.json()
     assert payment_client.get(f"/bookings/{bid}").json()["status"] == "paid"
     assert (
@@ -30,23 +30,19 @@ def test_payment_and_retry(payment_client, payment_booking):
             "SELECT amount FROM payments WHERE booking_id=%s", (bid,)
         ).fetchall() == [(5000,)]
         assert conn.execute(
-            "SELECT t.id FROM tickets t JOIN booking_items bi ON bi.id=t.booking_item_id WHERE bi.booking_id=%s",
+            "SELECT id FROM tickets WHERE booking_id=%s",
             (bid,),
-        ).fetchall() == [(first.json()["ticket_ids"][0],)]
+        ).fetchall() == [(first.json()["ticket_id"],)]
 
 
 @pytest.mark.parametrize(
-    "state,expected", [("cancelled", 409), ("departed", 422), ("inactive", 409)]
+    "state,expected", [("cancelled", 409), ("departed", 422)]
 )
 def test_payment_unavailable(payment_client, payment_booking, state, expected):
     bid, payload = payment_booking
     with psycopg.connect("") as conn:
         if state == "cancelled":
             conn.execute("SELECT * FROM cancel_booking(%s)", (bid,))
-        elif state == "inactive":
-            conn.execute(
-                "UPDATE booking_items SET active=false WHERE booking_id=%s", (bid,)
-            )
         else:
             conn.execute(
                 "UPDATE flights SET departure_at=now()-interval '1 day' WHERE id=%s",

@@ -19,10 +19,10 @@ def entries(conn, entity, iid):
 def test_audit_business_lifecycle(payment_booking):
     bid, _ = payment_booking
     with psycopg.connect("") as conn:
-        _, tickets = pay(conn, bid, uuid4().hex)
+        _, ticket_id = pay(conn, bid, uuid4().hex)
         cancel(conn, bid)
         booking_events = entries(conn, "bookings", bid)
-        ticket_events = entries(conn, "tickets", tickets[0])
+        ticket_events = entries(conn, "tickets", ticket_id)
         assert [e[0] for e in booking_events] == ["INSERT", "UPDATE", "UPDATE"]
         assert booking_events[0][1] is None
         assert booking_events[0][2]["status"] == "pending"
@@ -39,23 +39,27 @@ def test_audit_business_lifecycle(payment_booking):
         # An idempotent retry must not add audit events.
         cancel(conn, bid)
         assert entries(conn, "bookings", bid) == booking_events
-        assert entries(conn, "tickets", tickets[0]) == ticket_events
+        assert entries(conn, "tickets", ticket_id) == ticket_events
 
 
-@pytest.mark.parametrize("status", ["paid", "cancelled"])
-def test_cannot_skip_payment_or_cancellation_steps(payment_booking, status):
+@pytest.mark.parametrize("before,after", [("pending", "paid"), ("paid", "cancelled")])
+def test_cannot_skip_payment_or_cancellation_steps(payment_booking, before, after):
     bid, _ = payment_booking
+    with psycopg.connect("") as conn:
+        if before == "paid":
+            pay(conn, bid, uuid4().hex)
+        original_events = entries(conn, "bookings", bid)
     with pytest.raises(psycopg.errors.CheckViolation):
         with psycopg.connect("") as conn:
-            conn.execute("UPDATE bookings SET status=%s WHERE id=%s", (status, bid))
+            conn.execute("UPDATE bookings SET status=%s WHERE id=%s", (after, bid))
     with psycopg.connect("") as conn:
         assert (
             conn.execute("SELECT status FROM bookings WHERE id=%s", (bid,)).fetchone()[
                 0
             ]
-            == "pending"
+            == before
         )
-        assert len(entries(conn, "bookings", bid)) == 1
+        assert entries(conn, "bookings", bid) == original_events
 
 
 def test_cannot_reopen_cancelled_booking(payment_booking):
@@ -69,23 +73,19 @@ def test_cannot_reopen_cancelled_booking(payment_booking):
 
 def test_ticket_needs_payment(payment_booking):
     bid, _ = payment_booking
-    with psycopg.connect("") as conn:
-        item = conn.execute(
-            "SELECT id FROM booking_items WHERE booking_id=%s", (bid,)
-        ).fetchone()[0]
     with pytest.raises(psycopg.errors.CheckViolation):
         with psycopg.connect("") as conn:
-            conn.execute("INSERT INTO tickets(booking_item_id) VALUES (%s)", (item,))
+            conn.execute("INSERT INTO tickets(booking_id) VALUES (%s)", (bid,))
 
 
 def test_cannot_reactivate_ticket(payment_booking):
     bid, _ = payment_booking
     with psycopg.connect("") as conn:
-        _, tickets = pay(conn, bid, uuid4().hex)
+        _, ticket_id = pay(conn, bid, uuid4().hex)
         cancel(conn, bid)
     with pytest.raises(psycopg.errors.CheckViolation):
         with psycopg.connect("") as conn:
-            conn.execute("UPDATE tickets SET status='valid' WHERE id=%s", (tickets[0],))
+            conn.execute("UPDATE tickets SET status='valid' WHERE id=%s", (ticket_id,))
 
 
 def test_audit_rollback(payment_booking):
@@ -93,13 +93,13 @@ def test_audit_rollback(payment_booking):
     with psycopg.connect("") as conn:
         before = entries(conn, "bookings", bid)
     with psycopg.connect("") as conn:
-        _, tickets = pay(conn, bid, uuid4().hex)
+        _, ticket_id = pay(conn, bid, uuid4().hex)
         assert len(entries(conn, "bookings", bid)) == len(before) + 1
-        assert entries(conn, "tickets", tickets[0])
+        assert entries(conn, "tickets", ticket_id)
         conn.rollback()
     with psycopg.connect("") as conn:
         assert entries(conn, "bookings", bid) == before
-        assert entries(conn, "tickets", tickets[0]) == []
+        assert entries(conn, "tickets", ticket_id) == []
         assert (
             conn.execute("SELECT status FROM bookings WHERE id=%s", (bid,)).fetchone()[
                 0
@@ -111,17 +111,16 @@ def test_audit_rollback(payment_booking):
 def test_delete_audit_preserves_old_data(payment_booking):
     bid, _ = payment_booking
     with psycopg.connect("") as conn:
-        _, tickets = pay(conn, bid, uuid4().hex)
+        _, ticket_id = pay(conn, bid, uuid4().hex)
         cancel(conn, bid)
-        conn.execute("DELETE FROM tickets WHERE id=%s", (tickets[0],))
+        conn.execute("DELETE FROM tickets WHERE id=%s", (ticket_id,))
         conn.execute(
             "DELETE FROM refunds WHERE payment_id IN (SELECT id FROM payments WHERE booking_id=%s)",
             (bid,),
         )
         conn.execute("DELETE FROM payments WHERE booking_id=%s", (bid,))
-        conn.execute("DELETE FROM booking_items WHERE booking_id=%s", (bid,))
         conn.execute("DELETE FROM bookings WHERE id=%s", (bid,))
-        for entity, iid in [("bookings", bid), ("tickets", tickets[0])]:
+        for entity, iid in [("bookings", bid), ("tickets", ticket_id)]:
             event = entries(conn, entity, iid)[-1]
             assert event[0] == "DELETE"
             assert event[1]["id"] == iid

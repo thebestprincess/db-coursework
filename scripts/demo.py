@@ -1,5 +1,3 @@
-"""Run after seeding: python scripts/demo.py [--base-url URL] [--full]."""
-
 import argparse
 from uuid import uuid4
 import httpx

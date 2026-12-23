@@ -29,12 +29,6 @@ def test_cancel_and_rebook(payment_client, payment_booking, paid):
         == 409
     )
     with psycopg.connect("") as conn:
-        assert (
-            conn.execute(
-                "SELECT bool_or(active) FROM booking_items WHERE booking_id=%s", (bid,)
-            ).fetchone()[0]
-            is False
-        )
         if paid:
             assert conn.execute(
                 "SELECT payment_id, amount FROM refunds WHERE payment_id=%s",
@@ -43,7 +37,7 @@ def test_cancel_and_rebook(payment_client, payment_booking, paid):
             assert (
                 conn.execute(
                     "SELECT status FROM tickets WHERE id=%s",
-                    (payment["ticket_ids"][0],),
+                    (payment["ticket_id"],),
                 ).fetchone()[0]
                 == "void"
             )
@@ -58,7 +52,7 @@ def test_cancel_and_rebook(payment_client, payment_booking, paid):
     second = payment_client.post("/bookings", json=payload)
     assert second.status_code == 201, second.text
     assert second.json()["booking_id"] != bid
-    assert payment_client.get(f"/bookings/{bid}").json()["items"][0]["active"] is False
+    assert payment_client.get(f"/bookings/{bid}").json()["status"] == "cancelled"
 
 
 def test_cancel_departed_flight(payment_client, payment_booking):
@@ -70,7 +64,6 @@ def test_cancel_departed_flight(payment_client, payment_booking):
         )
     assert payment_client.post(f"/bookings/{bid}/cancel").status_code == 422
     assert payment_client.get(f"/bookings/{bid}").json()["status"] == "pending"
-    assert payment_client.get(f"/bookings/{bid}").json()["items"][0]["active"] is True
 
 
 def test_cancel_unknown_and_refund_permissions(payment_client):

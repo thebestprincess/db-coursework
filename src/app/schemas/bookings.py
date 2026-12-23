@@ -20,7 +20,7 @@ class PaymentRequest(Input):
 
 class PaymentResponse(BaseModel):
     payment_id: int
-    ticket_ids: list[int]
+    ticket_id: int
 
 class CancellationResponse(BaseModel):
     status: Literal["cancelled"]
@@ -34,12 +34,6 @@ class BookingSummary(BaseModel):
     created_at: datetime
     total_amount: Decimal
 
-class BookingItem(BaseModel):
-    id: int
+class BookingDetail(BookingSummary):
     passenger_id: int
     seat_id: int
-    price: Decimal
-    active: bool
-
-class BookingDetail(BookingSummary):
-    items: list[BookingItem]

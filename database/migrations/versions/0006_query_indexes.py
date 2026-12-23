@@ -1,4 +1,4 @@
-"""Indexes for booking details and passenger history"""
+"""Indexes for a flight's bookings and passenger history"""
 
 from alembic import op
 
@@ -9,10 +9,10 @@ depends_on = None
 
 
 def upgrade():
-    op.create_index("idx_booking_items_booking", "booking_items", ["booking_id"])
-    op.create_index("idx_booking_items_passenger", "booking_items", ["passenger_id", "booking_id"])
+    op.create_index("idx_bookings_flight_created", "bookings", ["flight_id", "created_at", "id"])
+    op.create_index("idx_bookings_passenger", "bookings", ["passenger_id", "flight_id"])
 
 
 def downgrade():
-    op.drop_index("idx_booking_items_passenger", table_name="booking_items")
-    op.drop_index("idx_booking_items_booking", table_name="booking_items")
+    op.drop_index("idx_bookings_passenger", table_name="bookings")
+    op.drop_index("idx_bookings_flight_created", table_name="bookings")
