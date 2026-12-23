@@ -1,8 +1,4 @@
-"""Compare real queries and index write costs on a separate performance database.
-
-Candidate indexes and all measured writes are rolled back. Sequence values may
-advance. ANALYZE refreshes statistics. Do not run against the live application DB.
-"""
+"""Benchmark queries and index costs on a separate test database only"""
 
 import argparse
 from datetime import date
@@ -15,243 +11,223 @@ from sqlalchemy import text
 from app.database import make_engine
 
 ROOT = Path(__file__).resolve().parents[1]
-INDEXES = {
-    "idx_booking_items_booking": "CREATE INDEX idx_booking_items_booking ON booking_items(booking_id)",
-    "idx_booking_items_passenger": "CREATE INDEX idx_booking_items_passenger ON booking_items(passenger_id, booking_id)",
-}
-DETAIL = """SELECT b.*, COALESCE((SELECT sum(price) FROM booking_items WHERE booking_id=b.id),0) AS total_amount
-FROM bookings b WHERE b.id=:booking_id"""
-WRITES = {
-    "insert_200_inactive_items": """INSERT INTO booking_items(booking_id,flight_id,seat_id,passenger_id,price,active)
-        SELECT booking_id,flight_id,seat_id,passenger_id,price,false FROM booking_items
-        WHERE NOT active ORDER BY id LIMIT 200""",
-    "update_200_inactive_items": """UPDATE booking_items SET passenger_id = CASE WHEN passenger_id=:passenger_a THEN :passenger_b ELSE :passenger_a END
-        WHERE id IN (SELECT id FROM booking_items WHERE NOT active ORDER BY id LIMIT 200)""",
-}
+TABLES = ("flights", "flight_seats", "bookings", "booking_items", "payments", "tickets", "refunds")
+SETTINGS = ("shared_buffers", "work_mem", "effective_cache_size", "random_page_cost", "max_parallel_workers_per_gather", "jit")
 
 
-def digest(conn, query, params):
-    rows = [dict(r) for r in conn.execute(text(query), params).mappings()]
-    return {
-        "row_count": len(rows),
-        "sha256": hashlib.sha256(
-            json.dumps(rows, default=str, sort_keys=True).encode()
-        ).hexdigest(),
-    }
+def read_query(path):
+    return (ROOT / path).read_text(encoding="utf-8").strip().rstrip(";")
 
 
-def measure(conn, query, params, repeats, write=False):
+def query_checksum(conn, query, params):
+    rows = [dict(row) for row in conn.execute(text(query), params).mappings()]
+    data = json.dumps(rows, default=str, sort_keys=True).encode()
+    return {"row_count": len(rows), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def measure_query(conn, query, params, repeats, write=False):
+    explain = text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query)
     plans = []
     for _ in range(repeats + 1):
         savepoint = conn.begin_nested() if write else None
         try:
-            plan = conn.execute(
-                text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query), params
-            ).scalar_one()[0]
+            plan = conn.execute(explain, params).scalar_one()[0]
         finally:
             if savepoint is not None:
                 savepoint.rollback()
         plans.append(plan)
-    measured = plans[
-        1:
-    ]  # First run warms caches; do not call this a cold-cache experiment.
+    measured = plans[1:]
     return {
         "warmup_plan": plans[0],
         "plans": measured,
-        "median_ms": statistics.median(p["Execution Time"] for p in measured),
-        "median_shared_hits": statistics.median(
-            p["Plan"].get("Shared Hit Blocks", 0) for p in measured
-        ),
-        "median_shared_reads": statistics.median(
-            p["Plan"].get("Shared Read Blocks", 0) for p in measured
-        ),
+        "median_ms": statistics.median(plan["Execution Time"] for plan in measured),
+        "median_shared_hits": statistics.median(plan["Plan"].get("Shared Hit Blocks", 0) for plan in measured),
+        "median_shared_reads": statistics.median(plan["Plan"].get("Shared Read Blocks", 0) for plan in measured),
     }
 
 
-def run(date_from, date_to, repeats, output):
-    if date_from > date_to or repeats < 3:
-        raise ValueError("Use a valid period and at least 3 measured repetitions")
-    engine = make_engine()
-    result = {}
+def get_query_parameters(conn, date_from, date_to):
+    query = """
+        SELECT bi.passenger_id
+        FROM booking_items bi
+        JOIN flights f ON f.id = bi.flight_id
+        WHERE f.departure_at >= (CAST(:date_from AS date)::timestamp AT TIME ZONE 'UTC')
+          AND f.departure_at < ((CAST(:date_to AS date) + 1)::timestamp AT TIME ZONE 'UTC')
+        GROUP BY bi.passenger_id
+        ORDER BY count(*) DESC, bi.passenger_id
+        LIMIT 1
+    """
+    params = {"date_from": date_from, "date_to": date_to}
+    passenger_id = conn.execute(text(query), params).scalar_one_or_none()
+    if passenger_id is None:
+        raise ValueError("За выбранный период нет рейсов с бронированиями")
+
+    booking_id = conn.scalar(text("SELECT min(id) FROM bookings"))
+    passenger_ids = conn.execute(text("SELECT id FROM passengers ORDER BY id LIMIT 2")).scalars().all()
+    if len(passenger_ids) < 2:
+        raise ValueError("Для замера обновлений нужны два пассажира")
+    return {
+        "date_from": date_from,
+        "date_to": date_to,
+        "passenger_id": passenger_id,
+        "booking_id": booking_id,
+        "passenger_a": passenger_ids[0],
+        "passenger_b": passenger_ids[1],
+    }
+
+
+def measure_reads(conn, queries, params, repeats):
+    results = {}
+    for name, query in queries.items():
+        measurement = measure_query(conn, query, params, repeats)
+        measurement.update(query_checksum(conn, query, params))
+        measurement["sql"] = query
+        results[name] = measurement
+    return results
+
+
+def measure_writes(conn, params, repeats):
+    queries = {
+        "insert_200_inactive_items": """
+            INSERT INTO booking_items (booking_id, flight_id, seat_id, passenger_id, price, active)
+            SELECT booking_id, flight_id, seat_id, passenger_id, price, false
+            FROM booking_items
+            WHERE NOT active
+            ORDER BY id
+            LIMIT 200
+        """,
+        "update_200_inactive_items": """
+            UPDATE booking_items
+            SET passenger_id = CASE
+                WHEN passenger_id = :passenger_a THEN :passenger_b
+                ELSE :passenger_a
+            END
+            WHERE id IN (SELECT id FROM booking_items WHERE NOT active ORDER BY id LIMIT 200)
+        """,
+    }
+    return {name: measure_query(conn, query, params, repeats, write=True) for name, query in queries.items()}
+
+
+def compare_indexes(conn, params, repeats):
+    booking_detail = """
+        SELECT b.*, coalesce((SELECT sum(price) FROM booking_items WHERE booking_id = b.id), 0) AS total_amount
+        FROM bookings b
+        WHERE b.id = :booking_id
+    """
+    queries = {
+        "availability_baseline": read_query("scripts/baseline_availability.sql"),
+        "availability": read_query("database/sql/reports/availability.sql"),
+        "passenger_history": read_query("database/sql/reports/passenger-history.sql"),
+        "booking_detail": booking_detail,
+    }
+    index_queries = {
+        "idx_booking_items_booking": "CREATE INDEX idx_booking_items_booking ON booking_items (booking_id)",
+        "idx_booking_items_passenger": "CREATE INDEX idx_booking_items_passenger ON booking_items (passenger_id, booking_id)",
+    }
+
+    conn.execute(text("SET LOCAL statement_timeout = '120s'"))
+    conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    for name in index_queries:
+        conn.execute(text(f"DROP INDEX IF EXISTS {name}"))
+
+    before = measure_reads(conn, queries, params, repeats)
+    savepoint = conn.begin_nested()
     try:
-        with engine.connect() as conn:
-            tables = (
-                "flights",
-                "flight_seats",
-                "bookings",
-                "booking_items",
-                "payments",
-                "tickets",
-                "refunds",
-            )
-            counts = {
-                t: conn.execute(text(f"SELECT count(*) FROM {t}")).scalar_one()
-                for t in tables
-            }
-            if sum(counts.values()) < 100000:
-                raise ValueError(
-                    "Need at least 100000 operational rows in the performance DB"
-                )
-            result["environment"] = {
-                "postgres": conn.execute(text("SELECT version()")).scalar_one(),
-                "database": conn.execute(
-                    text("SELECT current_database()")
-                ).scalar_one(),
-                "measured_at": conn.execute(text("SELECT now()")).scalar_one(),
-                "counts": counts,
-                "settings": {
-                    k: conn.execute(text("SHOW " + k)).scalar_one()
-                    for k in [
-                        "shared_buffers",
-                        "work_mem",
-                        "effective_cache_size",
-                        "random_page_cost",
-                        "max_parallel_workers_per_gather",
-                        "jit",
-                    ]
-                },
-            }
-            passenger = conn.execute(
-                text(
-                    """SELECT bi.passenger_id FROM booking_items bi JOIN flights f ON f.id=bi.flight_id
-                    WHERE f.departure_at >= (CAST(:date_from AS date)::timestamp AT TIME ZONE 'UTC')
-                      AND f.departure_at < ((CAST(:date_to AS date)+1)::timestamp AT TIME ZONE 'UTC')
-                    GROUP BY bi.passenger_id ORDER BY count(*) DESC, bi.passenger_id LIMIT 1"""
-                ),
-                {"date_from": date_from, "date_to": date_to},
-            ).scalar_one()
-            booking = conn.execute(text("SELECT min(id) FROM bookings")).scalar_one()
-            people = (
-                conn.execute(text("SELECT id FROM passengers ORDER BY id LIMIT 2"))
-                .scalars()
-                .all()
-            )
-            params = dict(
-                date_from=date_from,
-                date_to=date_to,
-                passenger_id=passenger,
-                booking_id=booking,
-                passenger_a=people[0],
-                passenger_b=people[1],
-            )
-            result["parameters"] = params
-            result["repetitions"] = repeats
-            for table in (*tables, "passengers", "airports", "seats"):
-                conn.execute(text("ANALYZE " + table))
-            conn.commit()
-            # Remove dead tuples from any previous rollback-only write measurements.
-            with engine.connect().execution_options(
-                isolation_level="AUTOCOMMIT"
-            ) as maintenance:
-                maintenance.execute(text("VACUUM (ANALYZE) booking_items"))
-            # Transactional DDL restores the exact original candidate-index state.
-            transaction = conn.begin()
-            try:
-                conn.execute(text("SET LOCAL statement_timeout='120s'"))
-                conn.execute(text("SET LOCAL lock_timeout='5s'"))
-                for name in INDEXES:
-                    conn.execute(text("DROP INDEX IF EXISTS " + name))
-                history = (
-                    (ROOT / "database/sql/reports/passenger-history.sql")
-                    .read_text()
-                    .strip()
-                    .rstrip(";")
-                )
-                before_queries = {
-                    "availability": (
-                        ROOT / "scripts/baseline_availability.sql"
-                    )
-                    .read_text()
-                    .strip()
-                    .rstrip(";"),
-                    "passenger_history": history,
-                    "booking_detail": DETAIL,
-                }
-                after_queries = {
-                    **before_queries,
-                    "availability": (ROOT / "database/sql/reports/availability.sql")
-                    .read_text()
-                    .strip()
-                    .rstrip(";"),
-                }
-                for phase, queries in [
-                    ("before", before_queries),
-                    ("after", after_queries),
-                ]:
-                    if phase == "after":
-                        for ddl in INDEXES.values():
-                            conn.execute(text(ddl))
-                        conn.execute(text("ANALYZE booking_items"))
-                    result[phase] = {"queries": {}, "writes": {}}
-                    for name, query in queries.items():
-                        measured = measure(conn, query, params, repeats)
-                        measured.update(digest(conn, query, params))
-                        measured["sql"] = query
-                        result[phase]["queries"][name] = measured
-                result["index_bytes"] = {
-                    name: conn.execute(
-                        text("SELECT pg_relation_size(CAST(:name AS regclass))"),
-                        {"name": name},
-                    ).scalar_one()
-                    for name in INDEXES
-                }
-                for name in before_queries:
-                    before, after = (
-                        result["before"]["queries"][name],
-                        result["after"]["queries"][name],
-                    )
-                    if (before["row_count"], before["sha256"]) != (
-                        after["row_count"],
-                        after["sha256"],
-                    ):
-                        raise AssertionError("Optimization changed results: " + name)
-                # Measure writes only AFTER both read phases, so rolled-back inserts
-                # cannot bloat the table between the read comparisons.
-                for name in INDEXES:
-                    conn.execute(text("DROP INDEX " + name))
-                for phase in ("before", "after"):
-                    if phase == "after":
-                        for ddl in INDEXES.values():
-                            conn.execute(text(ddl))
-                    for name, query in WRITES.items():
-                        result[phase]["writes"][name] = measure(
-                            conn, query, params, repeats, write=True
-                        )
-                if any(
-                    conn.execute(text(f"SELECT count(*) FROM {t}")).scalar_one()
-                    != count
-                    for t, count in counts.items()
-                ):
-                    raise AssertionError(
-                        "Write measurements changed committed row counts"
-                    )
-            finally:
-                transaction.rollback()
+        for ddl in index_queries.values():
+            conn.execute(text(ddl))
+        after = measure_reads(conn, queries, params, repeats)
+        sizes = {}
+        for name in index_queries:
+            sizes[name] = conn.scalar(text("SELECT pg_relation_size(CAST(:name AS regclass))"), {"name": name})
+        writes_after = measure_writes(conn, params, repeats)
     finally:
-        engine.dispose()
+        savepoint.rollback()
+
+    writes_before = measure_writes(conn, params, repeats)
+    for name in queries:
+        if before[name]["sha256"] != after[name]["sha256"]:
+            raise AssertionError(f"После создания индексов изменился результат запроса {name}")
+    if before["availability_baseline"]["sha256"] != before["availability"]["sha256"]:
+        raise AssertionError("Запросы доступности рейсов вернули разные результаты")
+
+    return {
+        "before": {"queries": before, "writes": writes_before},
+        "after": {"queries": after, "writes": writes_after},
+        "index_bytes": sizes,
+    }
+
+
+def save_results(result, output):
+    repeats = result["repetitions"]
+    total = sum(result["environment"]["counts"].values())
     output.mkdir(parents=True, exist_ok=True)
-    (output / "results.json").write_text(
-        json.dumps(result, default=str, ensure_ascii=False, indent=2) + "\n"
-    )
+    data = json.dumps(result, default=str, ensure_ascii=False, indent=2)
+    (output / "results.json").write_text(data + "\n", encoding="utf-8")
     lines = [
         "# Измерения PostgreSQL",
         "",
-        f"Повторы: {repeats} после одного прогрева. Операционных строк: {sum(counts.values())}.",
+        f"Повторы: {repeats} после одного прогрева. Операционных строк: {total}.",
         "",
-        "| Запрос / операция | До, мс | После, мс | До / после | Строк результата |",
-        "|---|---:|---:|---:|---:|",
+        "В каждой строке сравнивается один запрос без двух проверяемых индексов и с ними.",
+        "Для сравнения версий SQL сопоставьте availability_baseline и availability в одном столбце.",
+        "",
+        "| Запрос или операция | Без индексов, мс | С индексами, мс | Ускорение | Строк результата |",
+        "|---|---:|---:|---:|",
     ]
-    for group in ["queries", "writes"]:
+    for group in ("queries", "writes"):
         for name, before in result["before"][group].items():
-            after = result["after"][group][name]
-            ratio = (
-                before["median_ms"] / after["median_ms"] if after["median_ms"] else 0
-            )
-            lines.append(
-                f"| {name} | {before['median_ms']:.3f} | {after['median_ms']:.3f} | {ratio:.2f} | {before.get('row_count', '—')} |"
-            )
-    (output / "measurements.md").write_text("\n".join(lines) + "\n")
-    print("\n".join(lines))
+            before_ms = before["median_ms"]
+            after_ms = result["after"][group][name]["median_ms"]
+            ratio = f"{before_ms / after_ms:.2f}" if after_ms else "—"
+            lines.append(f"| {name} | {before_ms:.3f} | {after_ms:.3f} | {ratio} | {before.get('row_count', '—')} |")
+    report = "\n".join(lines)
+    (output / "measurements.md").write_text(report + "\n", encoding="utf-8")
+    print(report)
+
+
+def get_environment(conn):
+    counts = {table: conn.scalar(text(f"SELECT count(*) FROM {table}")) for table in TABLES}
+    total = sum(counts.values())
+    if total < 100000:
+        raise ValueError(f"Для замеров нужно не менее 100000 строк в рабочих таблицах. Сейчас {total}")
+    return {
+        "postgres": conn.scalar(text("SELECT version()")),
+        "database": conn.scalar(text("SELECT current_database()")),
+        "measured_at": conn.scalar(text("SELECT now()")),
+        "counts": counts,
+        "settings": {name: conn.scalar(text(f"SHOW {name}")) for name in SETTINGS},
+    }
+
+
+def run_benchmark(date_from, date_to, repeats, output):
+    if date_from > date_to:
+        raise ValueError("Дата окончания периода не может быть раньше даты начала")
+    if repeats < 3:
+        raise ValueError("Укажите не менее трёх повторов")
+    engine = make_engine()
+    try:
+        with engine.connect() as conn:
+            environment = get_environment(conn)
+            params = get_query_parameters(conn, date_from, date_to)
+            for table in (*TABLES, "passengers", "airports", "seats"):
+                conn.execute(text(f"ANALYZE {table}"))
+            conn.commit()
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as maintenance:
+                maintenance.execute(text("VACUUM (ANALYZE) booking_items"))
+            try:
+                result = compare_indexes(conn, params, repeats)
+                for table, count in environment["counts"].items():
+                    if conn.scalar(text(f"SELECT count(*) FROM {table}")) != count:
+                        raise AssertionError(f"После замеров изменилось количество строк в таблице {table}")
+            finally:
+                conn.rollback()
+    finally:
+        engine.dispose()
+
+    result["environment"] = environment
+    result["parameters"] = params
+    result["repetitions"] = repeats
+    save_results(result, output)
 
 
 if __name__ == "__main__":
@@ -261,4 +237,7 @@ if __name__ == "__main__":
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    run(args.date_from, args.date_to, args.repeats, args.output)
+    try:
+        run_benchmark(args.date_from, args.date_to, args.repeats, args.output)
+    except ValueError as exc:
+        parser.exit(1, f"Замеры отменены: {exc}\n")
