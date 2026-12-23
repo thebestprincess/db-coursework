@@ -1,5 +1,3 @@
-"""Boundary for participant 3: fixed read-only SQL files with named parameters."""
-
 from pathlib import Path
 from sqlalchemy import text
 from app.errors import DomainError
@@ -17,38 +15,24 @@ REPORTS = {
 }
 
 
-def catalog():
+def list_reports():
     return [
-        {
-            "id": key,
-            "title": title,
-            "available": (REPORT_DIR / (key + ".sql")).is_file(),
-        }
-        for key, title in REPORTS.items()
+        {"id": name, "title": title, "available": (REPORT_DIR / f"{name}.sql").is_file()}
+        for name, title in REPORTS.items()
     ]
 
 
-def run(engine, name, parameters):
+def execute_report(engine, name, parameters):
     if name not in REPORTS:
         raise DomainError(404, "not_found", "Отчёт не найден")
-    path = REPORT_DIR / (name + ".sql")
+    path = REPORT_DIR / f"{name}.sql"
     if not path.is_file():
-        raise DomainError(503, "report_unavailable", "SQL отчёта ещё не установлен")
-    # Files are trusted repository code, never provided by an HTTP client.
-    query = path.read_text(encoding="utf-8").strip().rstrip(";")
+        raise DomainError(503, "report_unavailable", f"Не найден файл запроса {name}.sql")
+    sql = path.read_text(encoding="utf-8").strip().rstrip(";")
+    query = text(f"SELECT * FROM ({sql}) AS report LIMIT :limit OFFSET :offset")
+
     with engine.begin() as conn:
         conn.execute(text("SET TRANSACTION READ ONLY"))
         conn.execute(text("SET LOCAL statement_timeout = '15s'"))
-        rows = (
-            conn.execute(
-                text(f"SELECT * FROM ({query}) AS report LIMIT :limit OFFSET :offset"),
-                parameters,
-            )
-            .mappings()
-            .all()
-        )
-        return dict(
-            items=[dict(row) for row in rows],
-            limit=parameters["limit"],
-            offset=parameters["offset"],
-        )
+        items = [dict(row) for row in conn.execute(query, parameters).mappings()]
+    return {"items": items, "limit": parameters["limit"], "offset": parameters["offset"]}
