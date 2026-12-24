@@ -24,8 +24,6 @@ def create_app(engine=None):
             status: {"model": ErrorEnvelope} for status in (404, 409, 422, 500, 503)
         },
         lifespan=lifespan,
-        description="Учебный локальный API. Даты поиска — UTC, цены — RUB. "
-        "Оплата и возврат учитываются без внешнего банка. Месячный отчёт использует обновляемый снимок данных.",
     )
     install_handlers(application)
     for router in (

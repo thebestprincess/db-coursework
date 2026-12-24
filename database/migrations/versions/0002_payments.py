@@ -58,7 +58,8 @@ BEGIN
 
     SELECT b.* INTO v_booking
     FROM public.bookings b
-    WHERE b.id = p_booking_id FOR UPDATE;
+    WHERE b.id = p_booking_id
+    FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Booking not found' USING ERRCODE = 'P0002';
     END IF;
